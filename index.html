@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>現場マップ（東東京SPECIAL）</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: "Yu Gothic", "游ゴシック", sans-serif;
+    background: #ffffff;
+  }
+
+  .map-page,
+  .detail-page {
+    max-width: 1100px;   /* 画面表示用（PC時） */
+    margin: 10px auto;
+    padding: 10px;
+    box-sizing: border-box;
+  }
+
+  h1 {
+    font-size: 20px;
+    margin: 0 0 8px 0;
+    text-align: left;
+  }
+
+  h2 {
+    font-size: 16px;
+    margin: 10px 0 4px;
+  }
+
+  /* 操作パネル（画面のみ表示） */
+  #toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+
+  #toolbar label {
+    font-size: 13px;
+  }
+
+  #toolbar select,
+  #toolbar input[type="text"] {
+    padding: 4px 6px;
+    border-radius: 4px;
+    border: 1px solid #ccc;
+    min-width: 160px;
+  }
+
+  #toolbar button {
+    padding: 4px 10px;
+    border-radius: 4px;
+    border: 1px solid #999;
+    background: #f5f5f5;
+    cursor: pointer;
+    font-size: 12px;
+  }
+
+  #toolbar button:hover {
+    background: #e0e0e0;
+  }
+
+  #toolbar .danger {
+    background: #dc3545;
+    color: #fff;
+    border-color: #b52a39;
+  }
+
+  #toolbar .primary {
+    background: #0d6efd;
+    color: #fff;
+    border-color: #0b5ed7;
+  }
+
+  #map {
+    width: 100%;
+    height: 520px; /* 画面用の高さ（横向き前提） */
+    border: 1px solid #aaa;
+    box-sizing: border-box;
+  }
+
+  /* 一覧テーブル */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+
+  th, td {
+    border: 1px solid #999;
+    padding: 3px 4px;
+    word-break: break-all;
+  }
+
+  th {
+    background: #f0f0f0;
+    text-align: center;
+  }
+
+  td.center {
+    text-align: center;
+    width: 40px;
+  }
+
+  .small-note {
+    font-size: 11px;
+    color: #555;
+    margin-top: 4px;
+    margin-bottom: 4px;
+  }
+
+  /* Excel用テキストエリア */
+  #excelExportContainer {
+    margin-top: 8px;
+  }
+
+  #excelExportText {
+    width: 100%;
+    height: 120px;
+    box-sizing: border-box;
+    font-size: 11px;
+    font-family: Consolas, "Courier New", monospace;
+  }
+
+  /* 印刷用スタイル */
+  @media print {
+
+    @page {
+      /* 紙サイズはユーザの設定に任せる（A3 / A4 / B4 など） */
+      margin: 5mm;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+    }
+
+    /* ラッパーは幅100%・中央寄せ解除・余白少なめに */
+    .map-page,
+    .detail-page {
+      margin: 0;
+      padding: 5mm;
+      width: 100%;
+      max-width: none;
+      box-sizing: border-box;
+    }
+
+    /* 1ページ目（地図）はそこで改ページ */
+    .map-page {
+      page-break-after: always;
+    }
+
+    /* 操作パネルは印刷しない */
+    #toolbar {
+      display: none;
+    }
+
+    h1 {
+      font-size: 16px;
+      margin-bottom: 4px;
+    }
+
+    /* 地図はコンテナ幅100%＆高さはページいっぱいに近づける */
+    #map {
+      width: 100% !important;
+      /* 100vh はページの高さ。タイトル行と上下余白を少し引く */
+      height: calc(100vh - 20mm) !important;
+      max-width: none !important;
+      max-height: none !important;
+      border: 1px solid #000;
+    }
+
+    h2 {
+      font-size: 14px;
+      margin: 4px 0 2px;
+    }
+
+    table {
+      font-size: 11px;
+    }
+
+    /* Excel用テキストエリアは印刷しない（画面用） */
+    #excelExportContainer {
+      display: none;
+    }
+  }
+</style>
+</head>
+<body>
+
+<!-- 1ページ目：地図用 -->
+<div class="map-page">
+  <h1>現場マップ</h1>
+
+  <!-- 操作パネル（印刷時は非表示） -->
+  <div id="toolbar">
+    <label>
+      区：
+      <select id="wardSelect">
+        <option value="">（全体）</option>
+        <option value="中央区">中央区</option>
+        <option value="千代田区">千代田区</option>
+        <option value="江東区">江東区</option>
+        <option value="墨田区">墨田区</option>
+        <option value="北区">北区</option>
+        <option value="葛飾区">葛飾区</option>
+        <option value="台東区">台東区</option>
+      </select>
+    </label>
+
+    <button id="toggleMarkerModeBtn">マーカーモード：OFF</button>
+
+    <label>現場名：
+      <input type="text" id="siteNameInput" placeholder="クリックで追加する現場名（任意）">
+    </label>
+
+    <button id="clearBtn" class="danger">全マーカー削除</button>
+    <button id="printBtn">印刷</button>
+  </div>
+
+  <div id="map"></div>
+</div>
+
+<!-- 2ページ目：詳細一覧用 -->
+<div class="detail-page">
+  <h2>マーカー一覧</h2>
+  <div class="small-note">
+    ※マーカー番号は地図上の番号と対応しています。表のセルをクリックすると内容を編集できます。<br>
+    ※そのまま範囲選択してコピーしてもExcelに貼り付けできます。
+  </div>
+
+  <table id="markerTable">
+    <thead>
+      <tr>
+        <th style="width:40px;">No.</th>
+        <th>現場名</th>
+        <th>メモ</th>
+        <th style="width:90px;">緯度</th>
+        <th style="width:90px;">経度</th>
+      </tr>
+    </thead>
+    <tbody>
+      <!-- JSで行を追加 -->
+    </tbody>
+  </table>
+
+  <div id="excelExportContainer">
+    <div class="small-note">
+      【Excel用コピー】下のテキストを「Ctrl + A」で全選択 → 「Ctrl + C」でコピー → ExcelのA1セルなどに貼り付けてください（タブ区切り）。
+    </div>
+    <button id="excelExportBtn" class="primary">Excel用テキストを更新</button>
+    <textarea id="excelExportText" readonly></textarea>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+// ========================
+// 区ごとの中心座標（少し拡大めの zoom:15）
+// ========================
+const wardCenters = {
+  "中央区":   { lat: 35.6704, lng: 139.7720, zoom: 15 },
+  "千代田区": { lat: 35.6930, lng: 139.7530, zoom: 15 },
+  "江東区":   { lat: 35.6730, lng: 139.8174, zoom: 15 },
+  "墨田区":   { lat: 35.7107, lng: 139.8016, zoom: 15 },
+  "北区":     { lat: 35.7528, lng: 139.7336, zoom: 15 },
+  "葛飾区":   { lat: 35.7433, lng: 139.8476, zoom: 15 },
+  "台東区":   { lat: 35.7121, lng: 139.7839, zoom: 15 }
+};
+
+// ========================
+// 地図の基本設定（全体表示も少し拡大: zoom 12）
+// ========================
+const map = L.map('map').setView([35.6895, 139.6917], 12); // 東京全体をやや拡大して表示
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution:'© OpenStreetMap contributors'
+}).addTo(map);
+
+// DOM
+const wardSelect          = document.getElementById('wardSelect');
+const toggleMarkerModeBtn = document.getElementById('toggleMarkerModeBtn');
+const siteNameInput       = document.getElementById('siteNameInput');
+const clearBtn            = document.getElementById('clearBtn');
+const printBtn            = document.getElementById('printBtn');
+const markerTableBody     = document.querySelector('#markerTable tbody');
+const excelExportBtn      = document.getElementById('excelExportBtn');
+const excelExportText     = document.getElementById('excelExportText');
+
+// 状態
+let markerMode = false;  // true のとき、クリックでマーカー追加
+let markers = [];        // { marker: LeafletMarker, name, memo }
+
+// ========================
+// 区切替
+// ========================
+wardSelect.addEventListener('change', () => {
+  const ward = wardSelect.value;
+  if (!ward || !wardCenters[ward]) {
+    // 全体に戻す（少し拡大）
+    map.setView([35.6895, 139.6917], 12);
+  } else {
+    const c = wardCenters[ward];
+    map.setView([c.lat, c.lng], c.zoom);
+  }
+});
+
+// ========================
+// ボタン表示更新
+// ========================
+function updateMarkerModeButton() {
+  if (markerMode) {
+    toggleMarkerModeBtn.textContent = 'マーカーモード：ON（地図クリックで追加）';
+    toggleMarkerModeBtn.style.background = '#28a745';
+    toggleMarkerModeBtn.style.color = '#fff';
+  } else {
+    toggleMarkerModeBtn.textContent = 'マーカーモード：OFF';
+    toggleMarkerModeBtn.style.background = '';
+    toggleMarkerModeBtn.style.color = '';
+  }
+  map.getContainer().style.cursor = markerMode ? 'crosshair' : 'default';
+}
+
+// マーカーモード切り替え
+toggleMarkerModeBtn.addEventListener('click', () => {
+  markerMode = !markerMode;
+  updateMarkerModeButton();
+});
+
+// 印刷ボタン
+printBtn.addEventListener('click', () => {
+  window.print();
+});
+
+// ========================
+// 地図クリックでマーカー追加
+// ========================
+map.on('click', (e) => {
+  if (!markerMode) return;
+  addMarker(e.latlng, siteNameInput.value.trim(), '');
+});
+
+// 番号付きアイコン
+function createNumberIcon(number) {
+  return L.divIcon({
+    html: `
+      <div style="
+        width:24px;height:24px;
+        background:#d9534f;
+        color:#fff;
+        border-radius:50%;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        font-size:13px;
+        font-weight:bold;
+        border:1px solid #a94442;
+      ">${number}</div>
+    `,
+    className: '',
+    iconSize:   [24,24],
+    iconAnchor: [12,24],
+    popupAnchor:[0,-24]
+  });
+}
+
+// ========================
+// マーカー追加
+// ========================
+function addMarker(latlng, name, memo) {
+  const number = markers.length + 1;
+  const marker = L.marker(latlng, { icon: createNumberIcon(number) }).addTo(map);
+
+  const data = {
+    marker,
+    name: name || '',
+    memo: memo || ''
+  };
+  markers.push(data);
+
+  const popupText = data.name ? `No.${number}<br>${data.name}` : `No.${number}`;
+  marker.bindPopup(popupText);
+
+  rebuildTable();
+  saveToStorage();
+}
+
+// 全マーカー削除
+clearBtn.addEventListener('click', () => {
+  if (!confirm('地図上の全マーカーと一覧を削除しますか？')) return;
+
+  markers.forEach(m => map.removeLayer(m.marker));
+  markers = [];
+  rebuildTable();
+  saveToStorage();
+});
+
+// 番号振り直しとアイコン更新
+function renumberMarkers() {
+  markers.forEach((data, index) => {
+    const number = index + 1;
+    data.marker.setIcon(createNumberIcon(number));
+    const popupText = data.name ? `No.${number}<br>${data.name}` : `No.${number}`;
+    data.marker.bindPopup(popupText);
+  });
+}
+
+// ========================
+// 一覧テーブル作成
+// ========================
+function rebuildTable() {
+  markerTableBody.innerHTML = '';
+
+  markers.forEach((data, index) => {
+    const number = index + 1;
+    const latlng = data.marker.getLatLng();
+
+    const tr = document.createElement('tr');
+
+    // No.
+    const tdNo = document.createElement('td');
+    tdNo.className = 'center';
+    tdNo.textContent = number;
+    tr.appendChild(tdNo);
+
+    // 現場名（クリックで編集）
+    const tdName = document.createElement('td');
+    tdName.textContent = data.name || '';
+    tdName.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const newName = prompt('現場名を入力してください：', data.name || '');
+      if (newName === null) return;
+      data.name = newName;
+      tdName.textContent = newName;
+      renumberMarkers();
+      saveToStorage();
+    });
+    tr.appendChild(tdName);
+
+    // メモ（クリックで編集）
+    const tdMemo = document.createElement('td');
+    tdMemo.textContent = data.memo || '';
+    tdMemo.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const newMemo = prompt('メモを入力してください：', data.memo || '');
+      if (newMemo === null) return;
+      data.memo = newMemo;
+      tdMemo.textContent = newMemo;
+      saveToStorage();
+    });
+    tr.appendChild(tdMemo);
+
+    // 緯度
+    const tdLat = document.createElement('td');
+    tdLat.textContent = latlng.lat.toFixed(6);
+    tr.appendChild(tdLat);
+
+    // 経度
+    const tdLng = document.createElement('td');
+    tdLng.textContent = latlng.lng.toFixed(6);
+    tr.appendChild(tdLng);
+
+    // 行クリックで該当マーカーへ移動
+    tr.addEventListener('click', () => {
+      map.setView(latlng, map.getZoom());
+      data.marker.openPopup();
+    });
+
+    markerTableBody.appendChild(tr);
+  });
+
+  // Excel用テキストも更新しておく
+  buildExcelExportText();
+}
+
+// ========================
+// localStorage 保存/読み込み
+// ========================
+function saveToStorage() {
+  const payload = markers.map(data => {
+    const latlng = data.marker.getLatLng();
+    return {
+      lat: latlng.lat,
+      lng: latlng.lng,
+      name: data.name,
+      memo: data.memo
+    };
+  });
+  localStorage.setItem('printMapMarkers_landscape', JSON.stringify(payload));
+}
+
+// 読み込み
+function loadFromStorage() {
+  const raw = localStorage.getItem('printMapMarkers_landscape');
+  if (!raw) return;
+  try {
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return;
+
+    list.forEach(item => {
+      const latlng = L.latLng(item.lat, item.lng);
+      addMarker(latlng, item.name, item.memo);
+    });
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+// ========================
+// Excel用テキスト生成（タブ区切り）
+// ========================
+function buildExcelExportText() {
+  let lines = [];
+  // ヘッダー
+  lines.push(['No', '現場名', 'メモ', '緯度', '経度'].join('\t'));
+
+  markers.forEach((data, index) => {
+    const latlng = data.marker.getLatLng();
+    lines.push([
+      String(index + 1),
+      data.name || '',
+      data.memo || '',
+      latlng.lat.toFixed(6),
+      latlng.lng.toFixed(6)
+    ].join('\t'));
+  });
+
+  excelExportText.value = lines.join('\n');
+}
+
+// ボタンから手動更新もできるように
+excelExportBtn.addEventListener('click', buildExcelExportText);
+
+// ========================
+// 初期化
+// ========================
+updateMarkerModeButton();
+loadFromStorage();
+buildExcelExportText();
+</script>
+</body>
+</html>
